@@ -163,6 +163,12 @@ def check_rule02_count(
             )
             if info.error is not None:
                 allowed, theorem, reason = False, "rule02_unsound_nullable", info.error
+            elif bound_scope is not node:
+                allowed, theorem = False, "rule02_unsound_nullable"
+                reason = (
+                    f"Blocked: {info.label} binds to an enclosing query; "
+                    f"COUNT({info.label}) aggregates the outer query while COUNT(*) aggregates the inner query."
+                )
             elif filtered_not_null:
                 allowed, theorem = True, "rule02_sound_not_null"
                 reason = (
@@ -189,16 +195,8 @@ def check_rule02_count(
                 )
             findings.append(
                 QueryFinding(
-                    source=source,
-                    statement_index=stmt_index,
-                    line=line,
-                    outer_column=info.label,
-                    inner_column="",
-                    allowed=allowed,
-                    reason=reason,
-                    query=stmt_sql,
-                    rule="rule02",
-                    lean_theorem=theorem,
+                    source, stmt_index, line, info.label, "", allowed, reason, stmt_sql,
+                    rule="rule02", lean_theorem=theorem,
                 )
             )
             continue

@@ -116,7 +116,7 @@ def _scan_block_extra_rules(
         scope = replace(node, enclosing=enclosing) if enclosing is not None else node
         ctx = {"source": source, "stmt_index": stmt_index, "line": line, "stmt_sql": stmt_sql}
         if "rule02" in active_rules:
-            findings.extend(check_rule02_count(conn, branch_unwrapped, node, tables, columns, **ctx))
+            findings.extend(check_rule02_count(conn, branch_unwrapped, scope, tables, columns, **ctx))
         where_clauses = (
             extract_clause_slices(branch_unwrapped, frozenset({"WHERE"}))
             if active_rules & frozenset({"rule04", "rule05", "rule10", "rule15", "rule16"})
@@ -132,11 +132,11 @@ def _scan_block_extra_rules(
                 findings.extend(check_rule04_expr(conn, clause, scope, tables, columns, **ctx))
         if "rule05" in active_rules:
             for clause in where_clauses:
-                findings.extend(check_rule05_where(conn, clause, node, tables, columns, **ctx))
+                findings.extend(check_rule05_where(conn, clause, scope, tables, columns, **ctx))
         if "rule07" in active_rules:
-            findings.extend(check_rule07_not_in_null_list(conn, branch_unwrapped, node, tables, columns, **ctx))
+            findings.extend(check_rule07_not_in_null_list(conn, branch_unwrapped, scope, tables, columns, **ctx))
         if "rule09" in active_rules:
-            findings.extend(check_rule09_coalesce_add(conn, branch_unwrapped, node, tables, columns, **ctx))
+            findings.extend(check_rule09_coalesce_add(conn, branch_unwrapped, scope, tables, columns, **ctx))
         if "rule10" in active_rules:
             self_equality_clauses = list(where_clauses)
             self_equality_clauses.extend(join_on_clauses)
@@ -155,11 +155,11 @@ def _scan_block_extra_rules(
             for clause in null_cmp_clauses:
                 findings.extend(check_rule16_null_comparison(clause, **ctx))
         if "rule12" in active_rules:
-            findings.extend(check_rule12_avg(conn, branch_unwrapped, node, tables, columns, **ctx))
+            findings.extend(check_rule12_avg(conn, branch_unwrapped, scope, tables, columns, **ctx))
         if "rule13" in active_rules:
-            findings.extend(check_rule13_min_limit(conn, branch_unwrapped, node, tables, columns, **ctx))
+            findings.extend(check_rule13_min_limit(conn, branch_unwrapped, scope, tables, columns, **ctx))
         if "rule14" in active_rules:
-            findings.extend(check_rule14_sum_of_addition(conn, branch_unwrapped, node, tables, columns, **ctx))
+            findings.extend(check_rule14_sum_of_addition(conn, branch_unwrapped, scope, tables, columns, **ctx))
 
         idx = 0
         end = len(branch_unwrapped)
