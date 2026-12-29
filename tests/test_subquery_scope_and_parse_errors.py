@@ -146,7 +146,9 @@ class TestSubqueryScopeAndParseErrors(unittest.TestCase):
 
         self.assertEqual(self.conn.execute("SELECT (SELECT AVG(u.id) FROM orders o) FROM users u").fetchall(), [(1.5,)])
         self.assertEqual(
-            self.conn.execute("SELECT (SELECT CAST(SUM(u.id) AS REAL) / COUNT(*) FROM orders o) FROM users u").fetchall(),
+            self.conn.execute(
+                "SELECT (SELECT CAST(SUM(u.id) AS REAL) / COUNT(*) FROM orders o) FROM users u"
+            ).fetchall(),
             [(3.0,)],
         )
         self.assertEqual(
