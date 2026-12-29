@@ -13,6 +13,7 @@ from sql_rewrite_scorecard.nullability import (
     inspect_column_nullability,
     is_nonnull_literal,
     is_shadowed_bool_column,
+    resolve_binding_scope,
 )
 from sql_rewrite_scorecard.tokens import (
     find_matching_paren,
@@ -74,6 +75,8 @@ def _judge(
             why = None
             if info.error is not None:
                 why = info.error.removeprefix("Blocked: ").rstrip(".")
+            elif resolve_binding_scope(ref, node) is not node:
+                why = f"{label} binds to an enclosing query (splitting moves its aggregate to an outer query)"
             elif not info.is_not_null:
                 why = f"{label} is nullable"
             elif info.is_null_extended:

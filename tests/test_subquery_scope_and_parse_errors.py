@@ -119,7 +119,7 @@ class TestSubqueryScopeAndParseErrors(unittest.TestCase):
             (
                 "rule14",
                 "SELECT u.id FROM users u WHERE EXISTS "
-                "(SELECT 1 FROM orders o GROUP BY o.user_id HAVING SUM(u.id + o.user_id) > 0)",
+                "(SELECT 1 FROM orders o GROUP BY o.user_id HAVING SUM(o.id + o.user_id) > 0)",
                 True,
             ),
         )
@@ -139,6 +139,46 @@ class TestSubqueryScopeAndParseErrors(unittest.TestCase):
             ),
             [],
         )
+
+    def test_rule12_and_rule14_enclosing_aggregates_stay_blocked_with_local_controls(self) -> None:
+        self.conn.execute("INSERT INTO users (id, org_id) VALUES (1, 10), (2, 20)")
+        self.conn.execute("INSERT INTO orders (id, user_id, amount) VALUES (10, 1, 5)")
+
+        self.assertEqual(self.conn.execute("SELECT (SELECT AVG(u.id) FROM orders o) FROM users u").fetchall(), [(1.5,)])
+        self.assertEqual(
+            self.conn.execute("SELECT (SELECT CAST(SUM(u.id) AS REAL) / COUNT(*) FROM orders o) FROM users u").fetchall(),
+            [(3.0,)],
+        )
+        self.assertEqual(
+            self.conn.execute("SELECT (SELECT SUM(o.id + u.id) FROM orders o) FROM users u").fetchall(),
+            [(11,), (12,)],
+        )
+        self.assertEqual(
+            self.conn.execute("SELECT (SELECT SUM(o.id) + SUM(u.id) FROM orders o) FROM users u").fetchall(),
+            [(13,)],
+        )
+
+        r12_blocked = scan_sql_text(self.conn, "SELECT (SELECT AVG(u.id) FROM orders o) FROM users u", rules="rule12")
+        self.assertEqual(len(r12_blocked), 1)
+        self.assertFalse(r12_blocked[0].allowed)
+        self.assertEqual(r12_blocked[0].lean_theorem, "rule12_unsound_nullable")
+
+        r12_allowed = scan_sql_text(self.conn, "SELECT (SELECT AVG(o.id) FROM orders o) FROM users u", rules="rule12")
+        self.assertEqual(len(r12_allowed), 1)
+        self.assertTrue(r12_allowed[0].allowed)
+        self.assertEqual(r12_allowed[0].lean_theorem, "rule12_sound_not_null")
+
+        r14_blocked = scan_sql_text(
+            self.conn, "SELECT (SELECT SUM(o.id + u.id) FROM orders o) FROM users u", rules="rule14"
+        )
+        self.assertEqual(len(r14_blocked), 1)
+        self.assertFalse(r14_blocked[0].allowed)
+
+        r14_allowed = scan_sql_text(
+            self.conn, "SELECT (SELECT SUM(o.id + o.id) FROM orders o) FROM users u", rules="rule14"
+        )
+        self.assertEqual(len(r14_allowed), 1)
+        self.assertTrue(r14_allowed[0].allowed)
 
     def test_malformed_statement_does_not_abort_subsequent_statements(self) -> None:
         unclosed_quote = scan_sql_text(
