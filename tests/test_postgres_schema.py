@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from schema_gate import load_schema_connection, main
+from schema_gate import load_schema_connection, main, scan_sql_text
 
 from sql_rewrite_scorecard.nullability import column_collation, load_schema_catalog, notnull_flag
 from sql_rewrite_scorecard.postgres_ddl import PostgresSchema, load_postgres_schema
@@ -319,3 +319,68 @@ class DomainNullabilityTests(unittest.TestCase):
         """
         self.assertEqual(self._nullability(domain_only), {"a": False})
         self.assertEqual(self._nullability(own), {"a": True})
+
+    def test_alter_column_type_clears_stale_domain_not_null(self) -> None:
+        ddl = """
+        CREATE DOMAIN pos_int AS INT NOT NULL;
+        CREATE TABLE t (id INT NOT NULL, x pos_int);
+        ALTER TABLE t ALTER COLUMN x TYPE INT;
+        """
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        load_postgres_schema(conn, ddl)
+        info = {row[1]: row[3] for row in conn.execute("PRAGMA table_info(t)").fetchall()}
+        self.assertEqual(info, {"id": 1, "x": 0})
+        findings = scan_sql_text(conn, "SELECT id FROM t WHERE x = x", rules="rule10")
+        self.assertEqual(len(findings), 1)
+        self.assertFalse(findings[0].allowed)
+
+        set_data_type = """
+        CREATE DOMAIN pos_int AS INT NOT NULL;
+        CREATE TABLE t (x pos_int);
+        ALTER TABLE t ALTER COLUMN x SET DATA TYPE INT;
+        """
+        self.assertEqual(self._nullability(set_data_type), {"x": False})
+
+    def test_alter_column_type_preserves_explicit_not_null_constraints(self) -> None:
+        ddl = """
+        CREATE DOMAIN pos_int AS INT NOT NULL;
+        CREATE TABLE t (
+            a pos_int NOT NULL,
+            b pos_int PRIMARY KEY,
+            c pos_int CHECK (c IS NOT NULL),
+            d pos_int,
+            CHECK (d IS NOT NULL)
+        );
+        ALTER TABLE t
+            ALTER COLUMN a TYPE INT,
+            ALTER COLUMN b TYPE INT,
+            ALTER COLUMN c TYPE INT,
+            ALTER COLUMN d SET DATA TYPE INT;
+        """
+        self.assertEqual(self._nullability(ddl), {"a": True, "b": True, "c": True, "d": True})
+
+    def test_alter_column_type_to_domain_propagates_inheritance_and_drop(self) -> None:
+        ddl = """
+        CREATE DOMAIN public.pos_int AS INT NOT NULL;
+        CREATE TABLE parent (x INT, y INT);
+        CREATE TABLE child () INHERITS (parent);
+        ALTER TABLE parent
+            ALTER COLUMN x TYPE public.pos_int COLLATE "nocase",
+            ALTER COLUMN y SET DATA TYPE pos_int;
+        """
+        schema = PostgresSchema()
+        schema.read(ddl)
+        self.assertTrue(schema.tables[None, "parent"].columns["x"].not_null)
+        self.assertTrue(schema.tables[None, "parent"].columns["x"].domain_not_null)
+        self.assertEqual(schema.tables[None, "parent"].columns["x"].type_name, ("public", "pos_int"))
+        self.assertEqual(schema.tables[None, "parent"].columns["x"].collation, "nocase")
+        self.assertTrue(schema.tables[None, "child"].columns["x"].not_null)
+        self.assertTrue(schema.tables[None, "child"].columns["y"].not_null)
+
+        after_drop = ddl + "\nALTER DOMAIN public.pos_int DROP NOT NULL;"
+        schema_after = PostgresSchema()
+        schema_after.read(after_drop)
+        self.assertFalse(schema_after.tables[None, "parent"].columns["x"].not_null)
+        self.assertFalse(schema_after.tables[None, "child"].columns["x"].not_null)
+        self.assertFalse(schema_after.tables[None, "child"].columns["y"].not_null)

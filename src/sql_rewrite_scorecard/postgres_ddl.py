@@ -67,6 +67,7 @@ class Table:
     def set_not_null(self, key: str, constraint: str | None = None) -> None:
         if key in self.columns:
             self.columns[key].not_null = True
+            self.columns[key].domain_not_null = False
             if constraint is not None:
                 self.constraint_names.add(constraint)
                 recorded = self.not_null_names.get(constraint)
@@ -85,8 +86,10 @@ class Table:
     def copy_columns(self, parent: Table) -> None:
         self.readable = self.readable and parent.readable
         for key, col in parent.columns.items():
-            mine = self.columns.setdefault(key, Column(col.name, collation=col.collation))
-            mine.not_null = mine.not_null or col.not_null
+            mine = self.columns.setdefault(key, Column(col.name, collation=col.collation, type_name=col.type_name))
+            if col.not_null and not mine.not_null:
+                mine.not_null = True
+                mine.domain_not_null = col.domain_not_null
 
 
 def _plain_text(sql: str) -> str:
@@ -410,16 +413,22 @@ class PostgresSchema:
             table.set_not_null(key)
         elif is_word(action, 1, "DROP") and is_word(action, 2, "NOT") and is_word(action, 3, "NULL"):
             self._allow_null(family, key)
-        elif is_word(action, 1, "TYPE") or (is_word(action, 1, "SET") and is_word(action, 2, "DATA")):
+        elif is_word(action, 1, "TYPE") or (
+            is_word(action, 1, "SET") and is_word(action, 2, "DATA") and is_word(action, 3, "TYPE")
+        ):
+            type_tokens = action[4:] if is_word(action, 1, "SET") else action[2:]
+            type_name = _read_name(type_tokens, 0)[:2] if _is_name(type_tokens, 0) else None
+            collation = _read_collation(type_tokens)
             for member in family:
                 if key in member.columns:
-                    member.columns[key].collation = _read_collation(action[2:])
+                    self.domains.set_column_type(member.columns[key], type_name, collation)
 
     def _allow_null(self, family: list[Table], key: str | None) -> None:
         for member in family:
             for name, column in member.columns.items():
                 if key is None or name == key:
                     column.not_null = False
+                    column.domain_not_null = False
 
     def _drop_constraint(self, _table: Table, family: list[Table], constraint: str) -> None:
         # Since version 18 NOT NULL has a generated name such as orders_id_not_null. It can be shortened

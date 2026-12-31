@@ -22,7 +22,7 @@ from sql_rewrite_scorecard.tokens import (
 )
 
 if TYPE_CHECKING:
-    from sql_rewrite_scorecard.postgres_ddl import PostgresSchema
+    from sql_rewrite_scorecard.postgres_ddl import Column, PostgresSchema
 
 
 def _name(token: Token) -> str:
@@ -180,3 +180,16 @@ class Domains:
         if first[1] != second[1]:
             return False
         return first[0] == second[0] or first[0] is None or second[0] is None
+
+    def set_column_type(
+        self, column: Column, type_name: tuple[str | None, str] | None, collation: str | None
+    ) -> None:
+        """Update a column's type, collation, and domain-derived NOT NULL state."""
+        column.collation = collation
+        column.type_name = type_name
+        if column.domain_not_null:
+            column.not_null = False
+            column.domain_not_null = False
+        if type_name is not None and self.forbids(*type_name) and not column.not_null:
+            column.not_null = True
+            column.domain_not_null = True
