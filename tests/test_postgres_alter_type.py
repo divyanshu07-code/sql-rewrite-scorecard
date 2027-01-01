@@ -119,6 +119,23 @@ class TestPostgresAlterTypeEdgeCases(unittest.TestCase):
         self.assertTrue(schema.tables[None, "u"].columns["x"].not_null)
         self.assertEqual(schema.tables[None, "u"].columns["x"].type_name, (None, "d"))
 
+    def test_alter_domain_different_spelling_synchronizes_entries(self) -> None:
+        qualified_then_unqualified = """
+        CREATE DOMAIN public.d AS INTEGER NOT NULL;
+        ALTER DOMAIN d DROP NOT NULL;
+        CREATE TABLE t (x INTEGER);
+        ALTER TABLE t ALTER COLUMN x TYPE public.d;
+        """
+        self._rule10_blocked(qualified_then_unqualified)
+
+        unqualified_then_qualified = """
+        CREATE DOMAIN d AS INTEGER NOT NULL;
+        ALTER DOMAIN public.d DROP NOT NULL;
+        CREATE TABLE t (x INTEGER);
+        ALTER TABLE t ALTER COLUMN x SET DATA TYPE d;
+        """
+        self._rule10_blocked(unqualified_then_qualified)
+
 
 if __name__ == "__main__":
     unittest.main()

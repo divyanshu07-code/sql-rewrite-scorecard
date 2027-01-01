@@ -164,20 +164,33 @@ class Domains:
         self.forbidden[domain, name] = _forbids_null(tokens[idx:])
         self._apply(schema, domain, name)
 
+    def _set_forbidden(self, domain: str | None, name: str, value: bool) -> None:
+        """Update domain nullability and synchronize matching unqualified/public spellings."""
+        self.forbidden[domain, name] = value
+        if domain is None:
+            if ("public", name) in self.forbidden:
+                self.forbidden["public", name] = value
+            else:
+                qualified = [key for key in self.forbidden if key[1] == name and key[0] is not None]
+                if len(qualified) == 1:
+                    self.forbidden[qualified[0]] = value
+        elif domain == "public" and (None, name) in self.forbidden:
+            self.forbidden[None, name] = value
+
     def _alter(self, schema: PostgresSchema, tokens: list[Token], idx: int) -> None:
         domain, name, idx = _read_name(tokens, idx)
         action = tokens[idx:]
         if is_word(action, 0, "SET") and is_word(action, 1, "NOT") and is_word(action, 2, "NULL"):
-            self.forbidden[domain, name] = True
+            self._set_forbidden(domain, name, True)
         elif is_word(action, 0, "DROP") and is_word(action, 1, "NOT") and is_word(action, 2, "NULL"):
-            self.forbidden[domain, name] = False
+            self._set_forbidden(domain, name, False)
         elif is_word(action, 0, "ADD"):
             if is_word(action, 1, "CONSTRAINT") and _is_name(action, 2):
                 action = action[3:]
             if is_word(action, 0, "NOT") and is_word(action, 1, "NULL"):
-                self.forbidden[domain, name] = True
+                self._set_forbidden(domain, name, True)
             elif is_word(action, 0, "CHECK") and _forbids_null(action):
-                self.forbidden[domain, name] = True
+                self._set_forbidden(domain, name, True)
             else:
                 return
         else:
