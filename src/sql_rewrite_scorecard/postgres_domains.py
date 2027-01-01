@@ -26,7 +26,8 @@ if TYPE_CHECKING:
 
 
 def _name(token: Token) -> str:
-    return str(token[1])
+    kind, text = token
+    return text.lower() if kind == "WORD" else text
 
 
 def _is_name(tokens: list[Token], idx: int) -> bool:
@@ -104,7 +105,7 @@ def _forbids_null(tokens: list[Token]) -> bool:
 
 _TYPE_STOP_WORDS = frozenset(
     {
-        "COLLATE", "USING", "NOT", "NULL", "PRIMARY", "UNIQUE", "CHECK",
+        "COLLATE", "USING", "NOT", "NULL", "PRIMARY", "UNIQUE", "CHECK", "STORAGE", "COMPRESSION",
         "DEFAULT", "REFERENCES", "CONSTRAINT", "GENERATED", "AS", "DEFERRABLE", "INITIALLY",
     }
 )
@@ -149,6 +150,8 @@ class Domains:
         """Whether a domain forbids NULL, or None when the file does not declare it."""
         if (schema, name) in self.forbidden:
             return self.forbidden[schema, name]
+        if schema == "public" and (None, name) in self.forbidden:
+            return self.forbidden[None, name]
         if schema is not None:
             return None
         # A file can write public.posint in one place and posint in another.

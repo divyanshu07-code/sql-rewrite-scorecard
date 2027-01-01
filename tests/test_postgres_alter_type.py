@@ -43,10 +43,12 @@ class TestPostgresAlterTypeEdgeCases(unittest.TestCase):
                 ddl = f"CREATE DOMAIN public.int4 AS INTEGER NOT NULL;\n{stmt}"
                 self._rule10_blocked(ddl)
 
-        # Positive controls: explicit public.int4 and unqualified int4 still resolve public.int4
+        # Positive controls: explicit public.pos_int, unqualified pos_int, and public alias for unqualified d
         ddl_pos = """
         CREATE DOMAIN public.int4 AS INTEGER NOT NULL;
-        CREATE TABLE t (a pg_catalog.int4, b public.int4, c int4);
+        CREATE DOMAIN public.pos_int AS INTEGER NOT NULL;
+        CREATE DOMAIN d AS INTEGER NOT NULL;
+        CREATE TABLE t (a pg_catalog.int4, b public.pos_int, c pos_int, e public.d);
         """
         schema = PostgresSchema()
         schema.read(ddl_pos)
@@ -54,6 +56,7 @@ class TestPostgresAlterTypeEdgeCases(unittest.TestCase):
         self.assertFalse(cols["a"].not_null)
         self.assertTrue(cols["b"].not_null)
         self.assertTrue(cols["c"].not_null)
+        self.assertTrue(cols["e"].not_null)
 
     def test_multiple_parents_preserve_explicit_not_null_on_domain_drop(self) -> None:
         for parents in ("p1, p2", "p2, p1"):
@@ -93,6 +96,28 @@ class TestPostgresAlterTypeEdgeCases(unittest.TestCase):
         schema_parent.read(parent_own_ddl)
         self.assertTrue(schema_parent.tables[None, "parent"].columns["x"].not_null)
         self.assertTrue(schema_parent.tables[None, "child"].columns["x"].not_null)
+
+    def test_unquoted_case_folding_and_storage_compression_options(self) -> None:
+        for stmt in (
+            "CREATE TABLE t (x D);",
+            "CREATE TABLE t (x INTEGER); ALTER TABLE t ALTER COLUMN x TYPE D;",
+            "CREATE TABLE t (x INTEGER); ALTER TABLE t ALTER COLUMN x SET DATA TYPE D;",
+        ):
+            with self.subTest(stmt=stmt):
+                ddl = f'CREATE DOMAIN d AS INTEGER;\nCREATE DOMAIN "D" AS INTEGER NOT NULL;\n{stmt}'
+                self._rule10_blocked(ddl)
+
+        storage_ddl = """
+        CREATE DOMAIN d AS TEXT NOT NULL;
+        CREATE TABLE t (x d STORAGE EXTERNAL);
+        CREATE TABLE u (x d COMPRESSION pglz);
+        """
+        schema = PostgresSchema()
+        schema.read(storage_ddl)
+        self.assertTrue(schema.tables[None, "t"].columns["x"].not_null)
+        self.assertEqual(schema.tables[None, "t"].columns["x"].type_name, (None, "d"))
+        self.assertTrue(schema.tables[None, "u"].columns["x"].not_null)
+        self.assertEqual(schema.tables[None, "u"].columns["x"].type_name, (None, "d"))
 
 
 if __name__ == "__main__":
