@@ -384,3 +384,58 @@ class DomainNullabilityTests(unittest.TestCase):
         self.assertFalse(schema_after.tables[None, "parent"].columns["x"].not_null)
         self.assertFalse(schema_after.tables[None, "child"].columns["x"].not_null)
         self.assertFalse(schema_after.tables[None, "child"].columns["y"].not_null)
+
+    def test_alter_column_type_domain_array_stays_nullable_and_preserves_constraints(self) -> None:
+        repro_ddl = """
+        CREATE DOMAIN public.positive AS INTEGER NOT NULL;
+        CREATE TABLE t(x INTEGER);
+        ALTER TABLE t ALTER COLUMN x TYPE public.positive[] USING NULL::public.positive[];
+        """
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        load_postgres_schema(conn, repro_ddl)
+        findings = scan_sql_text(conn, "SELECT * FROM t WHERE x = x", rules="rule10")
+        self.assertEqual(len(findings), 1)
+        self.assertFalse(findings[0].allowed)
+
+        for alter_clause in (
+            "ALTER COLUMN x TYPE public.positive[] USING NULL::public.positive[]",
+            "ALTER COLUMN x SET DATA TYPE public.positive[]",
+            "ALTER COLUMN x TYPE positive[4]",
+            "ALTER COLUMN x SET DATA TYPE positive[4]",
+            "ALTER COLUMN x TYPE positive ARRAY",
+            "ALTER COLUMN x SET DATA TYPE positive ARRAY",
+        ):
+            with self.subTest(alter_clause=alter_clause):
+                ddl = f"""
+                CREATE DOMAIN public.positive AS INTEGER NOT NULL;
+                CREATE TABLE t (
+                    x INTEGER,
+                    y positive,
+                    z INTEGER NOT NULL,
+                    pk INTEGER PRIMARY KEY
+                );
+                ALTER TABLE t
+                    {alter_clause},
+                    ALTER COLUMN z TYPE public.positive[],
+                    ALTER COLUMN pk SET DATA TYPE positive ARRAY;
+                """
+                schema = PostgresSchema()
+                schema.read(ddl)
+                cols = schema.tables[None, "t"].columns
+                self.assertFalse(cols["x"].not_null)
+                self.assertIsNone(cols["x"].type_name)
+                self.assertTrue(cols["y"].not_null)
+                self.assertTrue(cols["z"].not_null)
+                self.assertTrue(cols["pk"].not_null)
+
+        # Safe controls: scalar domain and explicitly NOT NULL array column
+        controls_ddl = """
+        CREATE DOMAIN public.positive AS INTEGER NOT NULL;
+        CREATE TABLE t (
+            a INTEGER,
+            b public.positive[] NOT NULL
+        );
+        ALTER TABLE t ALTER COLUMN a SET DATA TYPE positive;
+        """
+        self.assertEqual(self._nullability(controls_ddl), {"a": True, "b": True})

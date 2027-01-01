@@ -137,6 +137,18 @@ def _skip(tokens: list[Token], idx: int, *words: str) -> int:
     return idx
 
 
+def _read_column_type(tokens: list[Token]) -> tuple[str | None, str] | None:
+    """Read a scalar column type name, returning None for array types (e.g. t[], t[4], t ARRAY)."""
+    if not _is_name(tokens, 0):
+        return None
+    schema, name, pos = _read_name(tokens, 0)
+    if is_punct(tokens, pos, "("):
+        pos = find_matching_paren(tokens, pos) + 1
+    if is_word(tokens, pos, "ARRAY") or (pos < len(tokens) and tokens[pos][0] == "IDENT"):
+        return None
+    return schema, name
+
+
 def _read_collation(tokens: list[Token]) -> str | None:
     depth = 0
     for idx in range(len(tokens)):
@@ -282,8 +294,8 @@ class PostgresSchema:
         rest = tokens[1:]
         column = table.columns.setdefault(key, Column(key, collation=_read_collation(rest)))
         if rest:
-            column.type_name = _read_name(rest, 0)[:2]
-            if self.domains.forbids(*column.type_name):
+            column.type_name = _read_column_type(rest)
+            if column.type_name is not None and self.domains.forbids(*column.type_name):
                 table.set_not_null(key)
                 column.domain_not_null = True
         if rest and rest[0][0] == "WORD" and rest[0][1].upper() in SERIAL_TYPES:
@@ -417,7 +429,7 @@ class PostgresSchema:
             is_word(action, 1, "SET") and is_word(action, 2, "DATA") and is_word(action, 3, "TYPE")
         ):
             type_tokens = action[4:] if is_word(action, 1, "SET") else action[2:]
-            type_name = _read_name(type_tokens, 0)[:2] if _is_name(type_tokens, 0) else None
+            type_name = _read_column_type(type_tokens)
             collation = _read_collation(type_tokens)
             for member in family:
                 if key in member.columns:
