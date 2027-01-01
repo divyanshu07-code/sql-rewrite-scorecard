@@ -102,6 +102,27 @@ def _forbids_null(tokens: list[Token]) -> bool:
     return False
 
 
+_TYPE_STOP_WORDS = frozenset(
+    {
+        "COLLATE", "USING", "NOT", "NULL", "PRIMARY", "UNIQUE", "CHECK",
+        "DEFAULT", "REFERENCES", "CONSTRAINT", "GENERATED", "AS", "DEFERRABLE", "INITIALLY",
+    }
+)
+
+
+def read_column_type(tokens: list[Token]) -> tuple[str | None, str] | None:
+    """Read a scalar domain/type name, returning None for arrays, modifiers, or multi-word types."""
+    if not _is_name(tokens, 0):
+        return None
+    schema, name, pos = _read_name(tokens, 0)
+    if pos < len(tokens):
+        if is_punct(tokens, pos, "(") or is_word(tokens, pos, "ARRAY") or tokens[pos][0] == "IDENT":
+            return None
+        if tokens[pos][0] == "WORD" and not is_word(tokens, pos, *_TYPE_STOP_WORDS):
+            return None
+    return schema, name
+
+
 class Domains:
     """The domains of a schema file, and whether each one forbids NULL."""
 
@@ -128,6 +149,8 @@ class Domains:
         """Whether a domain forbids NULL, or None when the file does not declare it."""
         if (schema, name) in self.forbidden:
             return self.forbidden[schema, name]
+        if schema is not None:
+            return None
         # A file can write public.posint in one place and posint in another.
         same = [value for (_, other), value in self.forbidden.items() if other == name]
         return same[0] if len(same) == 1 else None

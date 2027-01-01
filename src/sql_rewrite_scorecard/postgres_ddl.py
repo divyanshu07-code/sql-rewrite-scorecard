@@ -15,7 +15,7 @@ import sqlite3
 from dataclasses import dataclass, field
 
 from sql_rewrite_scorecard.models import Token
-from sql_rewrite_scorecard.postgres_domains import Domains, _check_forbids_null
+from sql_rewrite_scorecard.postgres_domains import Domains, _check_forbids_null, read_column_type
 from sql_rewrite_scorecard.tokens import (
     find_matching_paren,
     is_punct,
@@ -87,9 +87,12 @@ class Table:
         self.readable = self.readable and parent.readable
         for key, col in parent.columns.items():
             mine = self.columns.setdefault(key, Column(col.name, collation=col.collation, type_name=col.type_name))
-            if col.not_null and not mine.not_null:
-                mine.not_null = True
-                mine.domain_not_null = col.domain_not_null
+            if col.not_null:
+                if not mine.not_null:
+                    mine.not_null = True
+                    mine.domain_not_null = col.domain_not_null
+                elif not col.domain_not_null:
+                    mine.domain_not_null = False
 
 
 def _plain_text(sql: str) -> str:
@@ -135,18 +138,6 @@ def _skip(tokens: list[Token], idx: int, *words: str) -> int:
     if all(is_word(tokens, idx + offset, word) for offset, word in enumerate(words)):
         return idx + len(words)
     return idx
-
-
-def _read_column_type(tokens: list[Token]) -> tuple[str | None, str] | None:
-    """Read a scalar column type name, returning None for array types (e.g. t[], t[4], t ARRAY)."""
-    if not _is_name(tokens, 0):
-        return None
-    schema, name, pos = _read_name(tokens, 0)
-    if is_punct(tokens, pos, "("):
-        pos = find_matching_paren(tokens, pos) + 1
-    if is_word(tokens, pos, "ARRAY") or (pos < len(tokens) and tokens[pos][0] == "IDENT"):
-        return None
-    return schema, name
 
 
 def _read_collation(tokens: list[Token]) -> str | None:
@@ -294,7 +285,7 @@ class PostgresSchema:
         rest = tokens[1:]
         column = table.columns.setdefault(key, Column(key, collation=_read_collation(rest)))
         if rest:
-            column.type_name = _read_column_type(rest)
+            column.type_name = read_column_type(rest)
             if column.type_name is not None and self.domains.forbids(*column.type_name):
                 table.set_not_null(key)
                 column.domain_not_null = True
@@ -429,7 +420,7 @@ class PostgresSchema:
             is_word(action, 1, "SET") and is_word(action, 2, "DATA") and is_word(action, 3, "TYPE")
         ):
             type_tokens = action[4:] if is_word(action, 1, "SET") else action[2:]
-            type_name = _read_column_type(type_tokens)
+            type_name = read_column_type(type_tokens)
             collation = _read_collation(type_tokens)
             for member in family:
                 if key in member.columns:
