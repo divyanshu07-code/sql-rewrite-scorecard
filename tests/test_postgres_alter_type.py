@@ -55,44 +55,44 @@ class TestPostgresAlterTypeEdgeCases(unittest.TestCase):
         self.assertTrue(cols["b"].not_null)
         self.assertTrue(cols["c"].not_null)
 
-    def test_multiple_parents_preserve_explicit_not_null_on_type_change(self) -> None:
+    def test_multiple_parents_preserve_explicit_not_null_on_domain_drop(self) -> None:
         for parents in ("p1, p2", "p2, p1"):
             with self.subTest(parents=parents):
                 ddl = f"""
                 CREATE DOMAIN pos_int AS INTEGER NOT NULL;
                 CREATE TABLE p1 (x pos_int);
-                CREATE TABLE p2 (x INTEGER NOT NULL);
+                CREATE TABLE p2 (x pos_int NOT NULL);
                 CREATE TABLE child () INHERITS ({parents});
-                ALTER TABLE child ALTER COLUMN x TYPE INTEGER;
+                ALTER DOMAIN pos_int DROP NOT NULL;
                 """
                 schema = PostgresSchema()
                 schema.read(ddl)
+                self.assertFalse(schema.tables[None, "p1"].columns["x"].not_null)
+                self.assertTrue(schema.tables[None, "p2"].columns["x"].not_null)
                 self.assertTrue(schema.tables[None, "child"].columns["x"].not_null)
 
-        # Parent type change or ALTER DOMAIN DROP NOT NULL also preserves p2's explicit NOT NULL on child
-        ddl_parent_alter = """
+    def test_parent_type_change_preserves_explicit_not_null_in_inheritance(self) -> None:
+        child_own_ddl = """
         CREATE DOMAIN pos_int AS INTEGER NOT NULL;
-        CREATE TABLE p1 (x pos_int);
-        CREATE TABLE p2 (x INTEGER NOT NULL);
-        CREATE TABLE child () INHERITS (p1, p2);
-        ALTER TABLE p1 ALTER COLUMN x TYPE INTEGER;
+        CREATE TABLE parent (x pos_int);
+        CREATE TABLE child (x pos_int NOT NULL) INHERITS (parent);
+        ALTER TABLE parent ALTER COLUMN x TYPE INTEGER;
+        """
+        schema_child = PostgresSchema()
+        schema_child.read(child_own_ddl)
+        self.assertFalse(schema_child.tables[None, "parent"].columns["x"].not_null)
+        self.assertTrue(schema_child.tables[None, "child"].columns["x"].not_null)
+
+        parent_own_ddl = """
+        CREATE DOMAIN pos_int AS INTEGER NOT NULL;
+        CREATE TABLE parent (x pos_int NOT NULL);
+        CREATE TABLE child () INHERITS (parent);
+        ALTER TABLE parent ALTER COLUMN x SET DATA TYPE INTEGER;
         """
         schema_parent = PostgresSchema()
-        schema_parent.read(ddl_parent_alter)
-        self.assertFalse(schema_parent.tables[None, "p1"].columns["x"].not_null)
+        schema_parent.read(parent_own_ddl)
+        self.assertTrue(schema_parent.tables[None, "parent"].columns["x"].not_null)
         self.assertTrue(schema_parent.tables[None, "child"].columns["x"].not_null)
-
-        ddl_domain_drop = """
-        CREATE DOMAIN pos_int AS INTEGER NOT NULL;
-        CREATE TABLE p1 (x pos_int);
-        CREATE TABLE p2 (x INTEGER NOT NULL);
-        CREATE TABLE child () INHERITS (p1, p2);
-        ALTER DOMAIN pos_int DROP NOT NULL;
-        """
-        schema_drop = PostgresSchema()
-        schema_drop.read(ddl_domain_drop)
-        self.assertFalse(schema_drop.tables[None, "p1"].columns["x"].not_null)
-        self.assertTrue(schema_drop.tables[None, "child"].columns["x"].not_null)
 
 
 if __name__ == "__main__":
