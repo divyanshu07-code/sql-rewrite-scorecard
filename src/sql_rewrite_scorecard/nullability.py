@@ -401,7 +401,8 @@ def _check_forbids_null(tokens: list[Token], column: str) -> bool:
         unwrapped = unwrap_parens(conjunct)
         if (
             len(unwrapped) == 4
-            and all(kind == "WORD" for kind, _ in unwrapped)
+            and unwrapped[0][0] in ("WORD", "IDENT")
+            and all(kind == "WORD" for kind, _ in unwrapped[1:])
             and [sqlite_name_key(val) for _, val in unwrapped] == target
         ):
             return True
