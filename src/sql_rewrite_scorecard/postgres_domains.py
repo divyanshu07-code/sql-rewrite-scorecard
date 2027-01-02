@@ -124,11 +124,23 @@ def read_column_type(tokens: list[Token]) -> tuple[str | None, str] | None:
     return schema, name
 
 
+_PG_BUILTIN_TYPES = frozenset(
+    {
+        "bigint", "bigserial", "bit", "bool", "boolean", "bpchar", "bytea", "char", "character",
+        "cidr", "date", "decimal", "float4", "float8", "inet", "int", "int2", "int4", "int8",
+        "integer", "interval", "json", "jsonb", "macaddr", "money", "name", "numeric", "oid",
+        "real", "serial", "smallint", "smallserial", "text", "time", "timestamp", "timestamptz",
+        "timetz", "uuid", "varchar", "xml",
+    }
+)
+
+
 class Domains:
     """The domains of a schema file, and whether each one forbids NULL."""
 
     def __init__(self) -> None:
         self.forbidden: dict[tuple[str | None, str], bool] = {}
+        self.base_types: dict[tuple[str | None, str], tuple[str | None, str] | None] = {}
 
     def read(self, schema: PostgresSchema, tokens: list[Token]) -> bool:
         """Handle a CREATE DOMAIN or ALTER DOMAIN statement, and say whether this was one."""
@@ -146,34 +158,44 @@ class Domains:
                 return True
         return False
 
-    def forbids(self, schema: str | None, name: str) -> bool | None:
-        """Whether a domain forbids NULL, or None when the file does not declare it."""
-        if (schema, name) in self.forbidden:
-            return self.forbidden[schema, name]
-        if schema == "public" and (None, name) in self.forbidden:
-            return self.forbidden[None, name]
-        if schema is not None:
+    def _resolve_key(self, schema: str | None, name: str) -> tuple[str | None, str] | None:
+        if schema is None and name.lower() in _PG_BUILTIN_TYPES:
             return None
-        # A file can write public.posint in one place and posint in another.
-        same = [value for (_, other), value in self.forbidden.items() if other == name]
-        return same[0] if len(same) == 1 else None
+        if (schema, name) in self.forbidden:
+            return (schema, name)
+        if schema == "public" and (None, name) in self.forbidden:
+            return (None, name)
+        if schema is None and ("public", name) in self.forbidden:
+            return ("public", name)
+        return None
+
+    def forbids(
+        self, schema: str | None, name: str, _seen: frozenset[tuple[str | None, str]] = frozenset()
+    ) -> bool | None:
+        """Whether a domain forbids NULL, or None when the file does not declare it."""
+        key = self._resolve_key(schema, name)
+        if key is None or key in _seen:
+            return None
+        if self.forbidden[key]:
+            return True
+        base = self.base_types.get(key)
+        if base is not None:
+            return bool(self.forbids(*base, _seen | {key}))
+        return False
 
     def _create(self, schema: PostgresSchema, tokens: list[Token], idx: int) -> None:
         domain, name, idx = _read_name(tokens, idx)
-        # The base type is skipped: only the constraints decide whether the domain forbids NULL.
+        if is_word(tokens, idx, "AS"):
+            idx += 1
+        self.base_types[domain, name] = read_column_type(tokens[idx:])
         self.forbidden[domain, name] = _forbids_null(tokens[idx:])
         self._apply(schema, domain, name)
 
     def _set_forbidden(self, domain: str | None, name: str, value: bool) -> None:
-        """Update domain nullability and synchronize matching unqualified/public spellings."""
+        """Update domain nullability and synchronize matching unqualified/public aliases."""
         self.forbidden[domain, name] = value
-        if domain is None:
-            if ("public", name) in self.forbidden:
-                self.forbidden["public", name] = value
-            else:
-                qualified = [key for key in self.forbidden if key[1] == name and key[0] is not None]
-                if len(qualified) == 1:
-                    self.forbidden[qualified[0]] = value
+        if domain is None and ("public", name) in self.forbidden:
+            self.forbidden["public", name] = value
         elif domain == "public" and (None, name) in self.forbidden:
             self.forbidden[None, name] = value
 
@@ -197,16 +219,14 @@ class Domains:
             return  # RENAME, OWNER and DEFAULT say nothing about NULL
         self._apply(schema, domain, name)
 
-    def _apply(self, schema: PostgresSchema, domain: str | None, name: str) -> None:
-        """Carry a domain's NOT NULL to its columns, and take it back on DROP NOT NULL."""
-        forbids = self.forbidden.get((domain, name))
-        if forbids is None:
-            forbids = self.forbids(domain, name)
+    def _apply(self, schema: PostgresSchema, _domain: str | None, _name: str) -> None:
+        """Carry each domain's NOT NULL to its columns, and take it back on DROP NOT NULL."""
         for table in schema.tables.values():
             for column in table.columns.values():
-                if column.type_name is None or self.forbids(*column.type_name) is None:
+                if column.type_name is None:
                     continue
-                if not self._same(column.type_name, (domain, name)):
+                forbids = self.forbids(*column.type_name)
+                if forbids is None:
                     continue
                 if forbids and not column.not_null:
                     column.not_null = True
@@ -214,11 +234,6 @@ class Domains:
                 elif not forbids and column.domain_not_null:
                     column.not_null = False
                     column.domain_not_null = False
-
-    def _same(self, first: tuple[str | None, str], second: tuple[str | None, str]) -> bool:
-        if first[1] != second[1]:
-            return False
-        return first[0] == second[0] or first[0] is None or second[0] is None
 
     def set_column_type(
         self, column: Column, type_name: tuple[str | None, str] | None, collation: str | None

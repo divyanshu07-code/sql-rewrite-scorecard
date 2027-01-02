@@ -311,7 +311,9 @@ class PostgresSchema:
                 table.set_not_null(key, _name(rest[idx - 1]) if named else None)
                 column.domain_not_null = False  # the column's own NOT NULL outlives ALTER DOMAIN DROP NOT NULL
 
-    def _add_constraint(self, table: Table, tokens: list[Token]) -> None:
+    def _add_constraint(
+        self, table: Table, tokens: list[Token], children: list[Table] = ()  # type: ignore[assignment]
+    ) -> None:
         constraint = None
         if is_word(tokens, 0, "CONSTRAINT") and _is_name(tokens, 1):
             constraint = _name(tokens[1])
@@ -319,20 +321,18 @@ class PostgresSchema:
         if constraint is not None:
             table.constraint_names.add(constraint)
         if is_word(tokens, 0, "CHECK"):
-            self._read_check(table, tokens, 0, constraint)
+            self._read_check(table, tokens, 0, constraint, children=children)
         elif is_word(tokens, 0, "PRIMARY") and is_punct(tokens, 2, "("):
             for item in split_top_level_commas(tokens[3 : find_matching_paren(tokens, 2)]):
-                table.set_not_null(_name(item[0]))
-        elif is_word(tokens, 0, "NOT") and is_word(tokens, 1, "NULL") and _is_name(tokens, 2):
-            # NOT VALID leaves old rows unchecked and NO INHERIT leaves out the inheriting tables.
-            if len(tokens) == 3:
-                key = _name(tokens[2])
-                table.set_not_null(key, constraint)
-                if key in table.columns:
-                    table.columns[key].domain_not_null = False
+                for member in (table, *children):
+                    member.set_not_null(_name(item[0]))
+        elif is_word(tokens, 0, "NOT") and is_word(tokens, 1, "NULL") and _is_name(tokens, 2) and len(tokens) == 3:
+            for member in (table, *children):
+                member.set_not_null(_name(tokens[2]), constraint)
 
     def _read_check(
-        self, table: Table, tokens: list[Token], idx: int, constraint: str | None, column: str | None = None
+        self, table: Table, tokens: list[Token], idx: int, constraint: str | None,
+        column: str | None = None, children: list[Table] = (),  # type: ignore[assignment]
     ) -> None:
         """Read CHECK (expr) at idx and mark the columns expr forbids to be NULL.
 
@@ -362,7 +362,8 @@ class PostgresSchema:
         table.constraint_names.add(constraint)
         if not ignored:
             for key in _check_forbids_null(tokens[idx + 2 : close]):
-                table.set_not_null(key, constraint)
+                for member in (table, *children):
+                    member.set_not_null(key, constraint)
 
     def _alter_table(self, tokens: list[Token], idx: int) -> None:
         idx = _skip(tokens, idx, "IF", "EXISTS")
@@ -386,7 +387,7 @@ class PostgresSchema:
         if is_word(action, 0, "ADD"):
             idx = _skip(action, _skip(action, 1, "COLUMN"), "IF", "NOT", "EXISTS")
             if is_word(action, 1, *TABLE_CONSTRAINTS):
-                self._add_constraint(table, action[1:])
+                self._add_constraint(table, action[1:], () if only else family[1:])  # type: ignore[arg-type]
             elif _is_name(action, idx) and _name(action[idx]) not in table.columns:
                 self._add_column(table, action[idx:])
                 for child in family[1:]:

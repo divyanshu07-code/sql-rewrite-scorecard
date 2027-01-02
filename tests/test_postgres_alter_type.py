@@ -154,6 +154,73 @@ class TestPostgresAlterTypeEdgeCases(unittest.TestCase):
         self.assertFalse(without_set.tables[None, "p"].columns["x"].not_null)
         self.assertFalse(without_set.tables[None, "c"].columns["x"].not_null)
 
+    def test_other_schema_domain_not_synchronized_with_unqualified_domain(self) -> None:
+        ddl = """
+        CREATE SCHEMA other;
+        CREATE DOMAIN d AS INTEGER;
+        CREATE DOMAIN other.d AS INTEGER;
+        ALTER DOMAIN d SET NOT NULL;
+        CREATE TABLE t (x other.d);
+        """
+        self._rule10_blocked(ddl)
+
+    def test_unqualified_builtin_type_not_matched_to_public_domain(self) -> None:
+        for stmt in (
+            "CREATE TABLE t (x int4);",
+            "CREATE TABLE t (x TEXT); ALTER TABLE t ALTER COLUMN x TYPE int4 USING NULL::int4;",
+            "CREATE TABLE t (x TEXT); ALTER TABLE t ALTER COLUMN x SET DATA TYPE int4;",
+        ):
+            with self.subTest(stmt=stmt):
+                self._rule10_blocked(f"CREATE DOMAIN public.int4 AS INTEGER NOT NULL;\n{stmt}")
+
+    def test_domain_built_on_not_null_domain_inherits_nullability(self) -> None:
+        ddl = """
+        CREATE DOMAIN d AS INTEGER NOT NULL;
+        CREATE DOMAIN e AS d;
+        CREATE TABLE t (x d, y e);
+        ALTER TABLE t ALTER COLUMN x TYPE e;
+        """
+        schema = PostgresSchema()
+        schema.read(ddl)
+        self.assertTrue(schema.tables[None, "t"].columns["x"].not_null)
+        self.assertTrue(schema.tables[None, "t"].columns["y"].not_null)
+
+        after_drop = PostgresSchema()
+        after_drop.read(ddl + "\nALTER DOMAIN d DROP NOT NULL;")
+        self.assertFalse(after_drop.tables[None, "t"].columns["x"].not_null)
+        self.assertFalse(after_drop.tables[None, "t"].columns["y"].not_null)
+
+        after_set = PostgresSchema()
+        after_set.read(
+            "CREATE DOMAIN d AS INTEGER;\nCREATE DOMAIN e AS d;\n"
+            "CREATE TABLE t (x e);\nALTER DOMAIN d SET NOT NULL;"
+        )
+        self.assertTrue(after_set.tables[None, "t"].columns["x"].not_null)
+
+    def test_parent_add_constraint_propagates_not_null_to_children(self) -> None:
+        for add_stmt in (
+            "ALTER TABLE p ADD CHECK (x IS NOT NULL);",
+            "ALTER TABLE p ADD PRIMARY KEY (x);",
+            "ALTER TABLE p ADD NOT NULL x;",
+        ):
+            with self.subTest(add_stmt=add_stmt):
+                ddl = (
+                    "CREATE DOMAIN d AS INT NOT NULL;\nCREATE TABLE p(x d);\n"
+                    f"CREATE TABLE c() INHERITS(p);\n{add_stmt}\nALTER TABLE p ALTER COLUMN x TYPE INT;"
+                )
+                schema = PostgresSchema()
+                schema.read(ddl)
+                self.assertTrue(schema.tables[None, "p"].columns["x"].not_null)
+                self.assertTrue(schema.tables[None, "c"].columns["x"].not_null)
+
+        no_inherit = PostgresSchema()
+        no_inherit.read(
+            "CREATE DOMAIN d AS INT NOT NULL;\nCREATE TABLE p(x d);\nCREATE TABLE c() INHERITS(p);\n"
+            "ALTER TABLE p ADD CHECK (x IS NOT NULL) NO INHERIT;\nALTER TABLE p ALTER COLUMN x TYPE INT;"
+        )
+        self.assertFalse(no_inherit.tables[None, "p"].columns["x"].not_null)
+        self.assertFalse(no_inherit.tables[None, "c"].columns["x"].not_null)
+
 
 if __name__ == "__main__":
     unittest.main()
