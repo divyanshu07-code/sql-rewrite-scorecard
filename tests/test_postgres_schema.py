@@ -163,6 +163,18 @@ class PostgresSchemaTests(unittest.TestCase):
         not_null = {name for name, column in table.columns.items() if column.not_null}
         self.assertEqual(not_null, {"(", ")"})
 
+    def test_only_colliding_bare_names_are_skipped(self) -> None:
+        sql = (
+            "CREATE TABLE one.orders (id int NOT NULL);"
+            "CREATE TABLE one.customers (id int NOT NULL);"
+            "CREATE TABLE two.Orders (id int);"
+        )
+        with contextlib.closing(sqlite3.connect(":memory:")) as conn:
+            load_postgres_schema(conn, sql)
+            tables, _ = load_schema_catalog(conn)
+            self.assertEqual(set(tables), {"customers"})
+            self.assertEqual(notnull_flag(conn, "customers", "id"), 1)
+
     def test_leaves_out_tables_it_cannot_be_sure_about(self) -> None:
         for sql in (
             "CREATE TABLE t (a int NOT NULL); CREATE SCHEMA x; CREATE TABLE x.t (a int)",
