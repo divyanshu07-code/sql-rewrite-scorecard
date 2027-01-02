@@ -139,6 +139,18 @@ class MySQLSchemaTests(unittest.TestCase):
             {"a": 0},
         )
 
+    def test_only_colliding_bare_names_are_skipped(self) -> None:
+        sql = (
+            "CREATE TABLE one.orders (id int NOT NULL);"
+            "CREATE TABLE one.customers (id int NOT NULL);"
+            "CREATE TABLE two.Orders (id int);"
+        )
+        with contextlib.closing(sqlite3.connect(":memory:")) as conn:
+            load_mysql_schema(conn, sql)
+            tables, _ = load_schema_catalog(conn)
+            self.assertEqual(set(tables), {"customers"})
+            self.assertEqual(notnull_flag(conn, "customers", "id"), 1)
+
     def test_same_bare_table_in_multiple_schemas_is_ambiguous(self) -> None:
         sql = "CREATE TABLE one.t (id int NOT NULL); CREATE TABLE two.t (id int);"
         self.assertIsNone(flags(sql))

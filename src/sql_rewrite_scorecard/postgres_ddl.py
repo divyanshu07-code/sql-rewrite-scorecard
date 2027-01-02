@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections import Counter
 from dataclasses import dataclass, field
 
 from sql_rewrite_scorecard.models import Token
@@ -491,7 +492,7 @@ def load_postgres_schema(conn: sqlite3.Connection, sql: str) -> None:
     """Create an empty SQLite table for every PostgreSQL table that has one meaning in the file."""
     schema = PostgresSchema()
     schema.read(sql)
-    names = [name.lower() for _, name in schema.tables]
+    names = Counter(name.lower() for _, name in schema.tables)
     for table in schema.tables.values():
         key = table.name.lower()
         columns = {column.name.lower() for column in table.columns.values()}
@@ -500,7 +501,7 @@ def load_postgres_schema(conn: sqlite3.Connection, sql: str) -> None:
             not table.readable
             or not columns
             or len(columns) < len(table.columns)
-            or names.count(key) > 1
+            or names[key] > 1
             or table.name in schema.created_twice
             or key.startswith("sqlite_")
         ):

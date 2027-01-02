@@ -13,6 +13,7 @@ from __future__ import annotations
 import copy
 import re
 import sqlite3
+from collections import Counter
 from dataclasses import dataclass, field
 
 from sql_rewrite_scorecard.models import Token
@@ -344,9 +345,9 @@ def load_mysql_schema(conn: sqlite3.Connection, sql: str) -> None:
     """Create safe in-memory SQLite metadata from MySQL or MariaDB DDL."""
     schema = MySQLSchema()
     schema.read(sql)
-    bare_names = [table.name.lower() for table in schema.tables.values()]
+    bare_names = Counter(table.name.lower() for table in schema.tables.values())
     for table in schema.tables.values():
-        if (not table.readable or not table.columns or bare_names.count(table.name.lower()) != 1
+        if (not table.readable or not table.columns or bare_names[table.name.lower()] != 1
                 or table.name.lower().startswith("sqlite_")):
             continue
         columns = list(table.columns.values())
