@@ -126,11 +126,18 @@ def read_column_type(tokens: list[Token]) -> tuple[str | None, str] | None:
 
 _PG_BUILTIN_TYPES = frozenset(
     {
-        "bigint", "bigserial", "bit", "bool", "boolean", "bpchar", "bytea", "char", "character",
-        "cidr", "date", "decimal", "float4", "float8", "inet", "int", "int2", "int4", "int8",
-        "integer", "interval", "json", "jsonb", "macaddr", "money", "name", "numeric", "oid",
-        "real", "serial", "smallint", "smallserial", "text", "time", "timestamp", "timestamptz",
-        "timetz", "uuid", "varchar", "xml",
+        "aclitem", "bigint", "bigserial", "bit", "bool", "boolean", "box", "bpchar", "bytea",
+        "char", "character", "cid", "cidr", "circle", "date", "daterange", "datemultirange",
+        "decimal", "float4", "float8", "inet", "int", "int2", "int2vector", "int4",
+        "int4multirange", "int4range", "int8", "int8multirange", "int8range", "integer",
+        "interval", "json", "jsonb", "jsonpath", "line", "lseg", "macaddr", "macaddr8",
+        "money", "name", "numeric", "nummultirange", "numrange", "oid", "oidvector", "path",
+        "pg_lsn", "pg_snapshot", "point", "polygon", "real", "regclass", "regcollation",
+        "regconfig", "regdictionary", "regnamespace", "regoper", "regoperator", "regproc",
+        "regprocedure", "regrole", "regtype", "serial", "smallint", "smallserial", "text",
+        "tid", "time", "timestamp", "timestamptz", "timetz", "tsmultirange", "tsquery",
+        "tsrange", "tstzmultirange", "tstzrange", "tsvector", "txid_snapshot", "uuid",
+        "varbit", "varchar", "xid", "xid8", "xml",
     }
 )
 

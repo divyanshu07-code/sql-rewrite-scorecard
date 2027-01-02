@@ -372,31 +372,6 @@ class DomainNullabilityTests(unittest.TestCase):
         """
         self.assertEqual(self._nullability(ddl), {"a": True, "b": True, "c": True, "d": True})
 
-    def test_alter_column_type_to_domain_propagates_inheritance_and_drop(self) -> None:
-        ddl = """
-        CREATE DOMAIN public.pos_int AS INT NOT NULL;
-        CREATE TABLE parent (x INT, y INT);
-        CREATE TABLE child () INHERITS (parent);
-        ALTER TABLE parent
-            ALTER COLUMN x TYPE public.pos_int COLLATE "nocase",
-            ALTER COLUMN y SET DATA TYPE pos_int;
-        """
-        schema = PostgresSchema()
-        schema.read(ddl)
-        self.assertTrue(schema.tables[None, "parent"].columns["x"].not_null)
-        self.assertTrue(schema.tables[None, "parent"].columns["x"].domain_not_null)
-        self.assertEqual(schema.tables[None, "parent"].columns["x"].type_name, ("public", "pos_int"))
-        self.assertEqual(schema.tables[None, "parent"].columns["x"].collation, "nocase")
-        self.assertTrue(schema.tables[None, "child"].columns["x"].not_null)
-        self.assertTrue(schema.tables[None, "child"].columns["y"].not_null)
-
-        after_drop = ddl + "\nALTER DOMAIN public.pos_int DROP NOT NULL;"
-        schema_after = PostgresSchema()
-        schema_after.read(after_drop)
-        self.assertFalse(schema_after.tables[None, "parent"].columns["x"].not_null)
-        self.assertFalse(schema_after.tables[None, "child"].columns["x"].not_null)
-        self.assertFalse(schema_after.tables[None, "child"].columns["y"].not_null)
-
     def test_alter_column_type_domain_array_stays_nullable_and_preserves_constraints(self) -> None:
         repro_ddl = """
         CREATE DOMAIN public.positive AS INTEGER NOT NULL;

@@ -221,6 +221,55 @@ class TestPostgresAlterTypeEdgeCases(unittest.TestCase):
         self.assertFalse(no_inherit.tables[None, "p"].columns["x"].not_null)
         self.assertFalse(no_inherit.tables[None, "c"].columns["x"].not_null)
 
+    def test_alter_column_type_to_domain_propagates_inheritance_and_drop(self) -> None:
+        ddl = """
+        CREATE DOMAIN public.pos_int AS INT NOT NULL;
+        CREATE TABLE parent (x INT, y INT);
+        CREATE TABLE child () INHERITS (parent);
+        ALTER TABLE parent
+            ALTER COLUMN x TYPE public.pos_int COLLATE "nocase",
+            ALTER COLUMN y SET DATA TYPE pos_int;
+        """
+        schema = PostgresSchema()
+        schema.read(ddl)
+        self.assertTrue(schema.tables[None, "parent"].columns["x"].not_null)
+        self.assertTrue(schema.tables[None, "parent"].columns["x"].domain_not_null)
+        self.assertEqual(schema.tables[None, "parent"].columns["x"].type_name, ("public", "pos_int"))
+        self.assertEqual(schema.tables[None, "parent"].columns["x"].collation, "nocase")
+        self.assertTrue(schema.tables[None, "child"].columns["x"].not_null)
+        self.assertTrue(schema.tables[None, "child"].columns["y"].not_null)
+
+        after_drop = ddl + "\nALTER DOMAIN public.pos_int DROP NOT NULL;"
+        schema_after = PostgresSchema()
+        schema_after.read(after_drop)
+        self.assertFalse(schema_after.tables[None, "parent"].columns["x"].not_null)
+        self.assertFalse(schema_after.tables[None, "child"].columns["x"].not_null)
+        self.assertFalse(schema_after.tables[None, "child"].columns["y"].not_null)
+
+    def test_unqualified_tsvector_stays_nullable_while_public_tsvector_is_not_null(self) -> None:
+        for alter in (
+            "ALTER TABLE t ALTER COLUMN x TYPE tsvector USING NULL::tsvector;",
+            "ALTER TABLE t ALTER COLUMN x SET DATA TYPE tsvector;",
+        ):
+            with self.subTest(alter=alter):
+                self._rule10_blocked(
+                    f"CREATE DOMAIN public.tsvector AS INT NOT NULL;\nCREATE TABLE t (x INT);\n{alter}"
+                )
+
+        for alter in (
+            "ALTER TABLE t ALTER COLUMN x TYPE public.tsvector USING NULL::public.tsvector;",
+            "ALTER TABLE t ALTER COLUMN x SET DATA TYPE public.tsvector;",
+        ):
+            with self.subTest(alter=alter):
+                conn = sqlite3.connect(":memory:")
+                self.addCleanup(conn.close)
+                load_postgres_schema(
+                    conn, f"CREATE DOMAIN public.tsvector AS INT NOT NULL;\nCREATE TABLE t (x INT);\n{alter}"
+                )
+                findings = scan_sql_text(conn, "SELECT * FROM t WHERE x = x", rules="rule10")
+                self.assertEqual(len(findings), 1)
+                self.assertTrue(findings[0].allowed)
+
 
 if __name__ == "__main__":
     unittest.main()
