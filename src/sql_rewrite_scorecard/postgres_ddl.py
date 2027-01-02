@@ -365,7 +365,10 @@ class PostgresSchema:
                 table.set_not_null(key, constraint)
 
     def _alter_table(self, tokens: list[Token], idx: int) -> None:
-        idx = _skip(tokens, _skip(tokens, idx, "IF", "EXISTS"), "ONLY")
+        idx = _skip(tokens, idx, "IF", "EXISTS")
+        only = is_word(tokens, idx, "ONLY")
+        if only:
+            idx += 1
         if is_word(tokens, idx, "ALL"):
             return  # ALTER TABLE ALL IN TABLESPACE
         schema, name, idx = _read_name(tokens, idx)
@@ -375,9 +378,9 @@ class PostgresSchema:
         if is_punct(tokens, idx, "*") or (idx < len(tokens) and tokens[idx] == ("OTHER", "*")):
             idx += 1
         for action in split_top_level_commas(tokens[idx:]):
-            self._alter_action(table, action)
+            self._alter_action(table, action, only=only)
 
-    def _alter_action(self, table: Table, action: list[Token]) -> None:
+    def _alter_action(self, table: Table, action: list[Token], *, only: bool = False) -> None:
         # Inheriting tables follow every change that adds, drops or renames a column or takes NOT NULL away.
         family = table.family()
         if is_word(action, 0, "ADD"):
@@ -398,7 +401,7 @@ class PostgresSchema:
             if any(is_word(action, idx, "INHERIT") for idx in range(3, len(action))):
                 self._drop_constraint(table, [table], _name(action[2]))
         elif is_word(action, 0, "ALTER"):
-            self._alter_column(table, family, action[_skip(action, 1, "COLUMN") :])
+            self._alter_column([table] if only else family, action[_skip(action, 1, "COLUMN") :])
         elif is_word(action, 0, "RENAME"):
             self._rename(table, family, action[1:])
         elif is_word(action, 0, "SET") and is_word(action, 1, "SCHEMA"):
@@ -410,19 +413,20 @@ class PostgresSchema:
                 parent, child = (other, table) if is_word(action, 0, "INHERIT") else (table, other)
                 parent.children.append(child)
 
-    def _alter_column(self, table: Table, family: list[Table], action: list[Token]) -> None:
+    def _alter_column(self, targets: list[Table], action: list[Token]) -> None:
         key = _name(action[0])
         if is_word(action, 1, "SET") and is_word(action, 2, "NOT") and is_word(action, 3, "NULL"):
-            table.set_not_null(key)
+            for member in targets:
+                member.set_not_null(key)
         elif is_word(action, 1, "DROP") and is_word(action, 2, "NOT") and is_word(action, 3, "NULL"):
-            self._allow_null(family, key)
+            self._allow_null(targets, key)
         elif is_word(action, 1, "TYPE") or (
             is_word(action, 1, "SET") and is_word(action, 2, "DATA") and is_word(action, 3, "TYPE")
         ):
             type_tokens = action[4:] if is_word(action, 1, "SET") else action[2:]
             type_name = read_column_type(type_tokens)
             collation = _read_collation(type_tokens)
-            for member in family:
+            for member in targets:
                 if key in member.columns:
                     self.domains.set_column_type(member.columns[key], type_name, collation)
 

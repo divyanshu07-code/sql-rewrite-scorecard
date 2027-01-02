@@ -136,6 +136,24 @@ class TestPostgresAlterTypeEdgeCases(unittest.TestCase):
         """
         self._rule10_blocked(unqualified_then_qualified)
 
+    def test_alter_table_set_not_null_propagates_to_children_respecting_only(self) -> None:
+        base = "CREATE DOMAIN d AS INT NOT NULL;\nCREATE TABLE p(x d);\nCREATE TABLE c() INHERITS(p);\n"
+
+        with_set = PostgresSchema()
+        with_set.read(base + "ALTER TABLE p ALTER COLUMN x SET NOT NULL;\nALTER TABLE p ALTER COLUMN x TYPE INT;")
+        self.assertTrue(with_set.tables[None, "p"].columns["x"].not_null)
+        self.assertTrue(with_set.tables[None, "c"].columns["x"].not_null)
+
+        with_only = PostgresSchema()
+        with_only.read(base + "ALTER TABLE ONLY p ALTER COLUMN x SET NOT NULL;\nALTER TABLE p ALTER COLUMN x TYPE INT;")
+        self.assertTrue(with_only.tables[None, "p"].columns["x"].not_null)
+        self.assertFalse(with_only.tables[None, "c"].columns["x"].not_null)
+
+        without_set = PostgresSchema()
+        without_set.read(base + "ALTER TABLE p ALTER COLUMN x TYPE INT;")
+        self.assertFalse(without_set.tables[None, "p"].columns["x"].not_null)
+        self.assertFalse(without_set.tables[None, "c"].columns["x"].not_null)
+
 
 if __name__ == "__main__":
     unittest.main()
